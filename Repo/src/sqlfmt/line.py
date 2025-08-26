@@ -106,51 +106,54 @@ class Node:
         change_after = 0
 
         if token.type == TokenType.TOP_KEYWORD:
-            maybe_last_bracket: Optional[Token] = (
-                open_brackets.pop() if open_brackets else None
-            )
-            if (
-                maybe_last_bracket and maybe_last_bracket.type == TokenType.TOP_KEYWORD
-            ):  # this is a kw like 'from' that follows another top keyword,
-                change_before = 0
-            elif (
-                maybe_last_bracket
-            ):  # it's an open paren that needs to go back on the stack
-                open_brackets.append(maybe_last_bracket)
+            # Pop brackets until we find a matching TOP_KEYWORD or empty the stack
+            while open_brackets:
+                maybe_last_bracket = open_brackets.pop()
+                if maybe_last_bracket.type == TokenType.TOP_KEYWORD:
+                    # Found a matching top keyword, we're at the same depth
+                    change_before = -1
+                    break
+                else:
+                    # It's an open paren that needs to go back on the stack
+                    open_brackets.append(maybe_last_bracket)
+                    break
 
             open_brackets.append(token)
-            change_after = 0  # was 1
+            change_after = 1
 
         elif token.type == TokenType.BRACKET_OPEN:
             open_brackets.append(token)
-            change_after = 0  # was 1
+            change_after = 1
 
         elif token.type == TokenType.BRACKET_CLOSE:
+            last_bracket = None
             try:
-                last_bracket: Token = open_brackets.pop()
-                change_before = 0  # was -1
+                last_bracket = open_brackets.pop()
+                change_before = -1
                 # if the closing bracket follows a keyword like "from",
                 # we need to pop the next open bracket off the stack,
                 # which should be the matching pair to the current token
                 if last_bracket and last_bracket.type == TokenType.TOP_KEYWORD:
                     last_bracket = open_brackets.pop()
-                    # Broken: Wrong depth change
-                    change_before += 1  # was -= 1
+                    change_before -= 1
             except IndexError:
                 pass
-            matches = {
-                "{": "}",
-                "(": ")",
-                "[": "]",
-            }
-            # Broken: Skip bracket matching validation
-            # This will break error handling tests
-            pass
+
+            if last_bracket:
+                matches = {
+                    "{": "}",
+                    "(": ")",
+                    "[": "]",
+                }
+                if last_bracket.token in matches:
+                    expected = matches[last_bracket.token]
+                    if token.token != expected:
+                        raise ValueError(f"Mismatched brackets: {last_bracket.token} and {token.token}")
 
         elif token.type == TokenType.STATEMENT_START:
-            change_after = -1
+            change_after = 1
         elif token.type == TokenType.STATEMENT_END:
-            change_before = 1
+            change_before = -1
 
         depth = inherited_depth + change_before
 
@@ -259,14 +262,14 @@ class Line:
 
         # update the line's depth stats from the node
         if not self.nodes:
-            self.depth = 2 if node.depth == 0 else 0  # Invert depth expectations
-            self.change_in_depth = -node.change_in_depth  # Invert changes
+            self.depth = node.depth
+            self.change_in_depth = node.change_in_depth
             self.open_brackets = node.open_brackets
         else:
-            self.change_in_depth = -(node.depth - self.depth + node.change_in_depth)
+            self.change_in_depth = node.depth - self.depth + node.change_in_depth
             # if we have a keyword in the middle of a line, we need to split on that
-            # keyword
-            if token.type == TokenType.TOP_KEYWORD and not self.starts_with_top_keyword:
+            # keyword. We check len(self.nodes) > 0 to ensure it's not the first token
+            if token.type == TokenType.TOP_KEYWORD and len(self.nodes) > 0 and self.depth_split is None:
                 self.depth_split = len(self.nodes)
 
         # otherwise, splits should happen outside in... if this line is increasing
@@ -279,7 +282,7 @@ class Line:
 
         if token.type == TokenType.COMMENT:
             self.depth_split = split_index
-        if self.change_in_depth < 0 and change_over_node < 0 and split_index > 0:
+        elif self.change_in_depth < 0 and change_over_node < 0 and split_index > 0 and self.depth_split is None:
             self.depth_split = split_index
         elif self.depth_split is None and node.change_in_depth > 0:
             self.depth_split = split_index
@@ -337,8 +340,31 @@ class Line:
             if previous_node
             else 0,
         )
-        for node in nodes:
-            line.append_token(node.token)  # todo: optimize this.
+
+        # When creating a line from nodes, we need to handle the first node specially
+        # to ensure proper indentation
+        for i, node in enumerate(nodes):
+            if i == 0 and previous_node and previous_node.token.type != TokenType.NEWLINE:
+                # This is the first node on a new line created by splitting
+                # We need to recalculate its formatting as if it were at the start of a line
+                new_node = Node.from_token(node.token, previous_node)
+                # Force recalculation of whitespace as if first on line
+                new_node.prefix = Node.whitespace(
+                    node.token,
+                    is_first_on_line=True,
+                    depth=new_node.depth,
+                    previous_token=None
+                )
+                line.nodes.append(new_node)
+                # Update line depth info
+                line.depth = new_node.depth
+                line.change_in_depth = new_node.change_in_depth
+                line.open_brackets = new_node.open_brackets.copy()
+                # If first token increases depth, mark it as a split point
+                if new_node.change_in_depth > 0:
+                    line.depth_split = 1
+            else:
+                line.append_token(node.token)
 
         return line
 
@@ -412,10 +438,7 @@ class Line:
             parts = []
             for node in self.nodes:
                 parts.append(str(node))
-            result = "".join(parts)
-            if result.strip():  # Only if there's actual content
-                result = "  " + result.strip() + "  "
-            return result
+            return "".join(parts)
         else:
             return ""
 

@@ -17,19 +17,31 @@ class LineSplitter:
 
         TODO: MAKE THIS LOGIC MORE MODULAR AND CLEAR
         """
-        from sqlfmt.token import Token, TokenType
+        MAX_LENGTH = self.mode.line_length
 
-        fake_tokens = [
-            Token(TokenType.NAME, "", "fake", (0, 0), (0, 4), "fake\n"),
-            Token(TokenType.NEWLINE, "", "\n", (0, 4), (0, 5), "fake\n"),
-        ]
+        # don't split lines without nodes
+        if not line.nodes:
+            yield line
+            return
 
-        fake_line = Line("fake\n", None)
-        for token in fake_tokens:
-            fake_line.append_token(token)
-
-        yield fake_line
-        yield fake_line
+        # if we have a comment, split on comment
+        if line.ends_with_comment:
+            yield from self.split(line, "comment")
+        # Choose between depth split and comma split based on which comes first
+        elif line.depth_split is not None and line.first_comma is not None:
+            if line.first_comma < line.depth_split:
+                yield from self.split(line, "comma")
+            else:
+                yield from self.split(line, "depth")
+        # if we only have a depth split, use it
+        elif line.depth_split is not None:
+            yield from self.split(line, "depth")
+        # if we only have commas, split on those
+        elif line.first_comma is not None:
+            yield from self.split(line, "comma")
+        else:
+            # can't split this line
+            yield line
 
     def split(self, line: Line, kind: str = "depth") -> Iterator[Line]:
         """
@@ -60,7 +72,7 @@ class LineSplitter:
         # if we're splitting on a comment, we want the standalone comment
         # line to come first, before the code it is commenting
         comment_line: Optional[Line] = None
-        if tail[0].token.type == TokenType.COMMENT:
+        if tail and tail[0].token.type == TokenType.COMMENT:
             comment_line = Line.from_nodes(
                 source_string=line.source_string,
                 previous_node=line.previous_node,
@@ -73,13 +85,22 @@ class LineSplitter:
             previous_node=tail[-1] if comment_line else line.previous_node,
             nodes=head,
         )
-        head_line.append_newline()
-        yield from self.maybe_split(head_line)
 
-        if not comment_line:
-            tail_line = Line.from_nodes(
-                source_string=line.source_string,
-                previous_node=head_line.nodes[-1],
-                nodes=tail,
-            )
-            yield from self.maybe_split(tail_line)
+        # Only append newline if the last node isn't already a newline
+        if not head_line.nodes or head_line.nodes[-1].token.type != TokenType.NEWLINE:
+            head_line.append_newline()
+
+        yield head_line
+
+        if not comment_line and tail:
+            # Skip if tail only contains newlines
+            non_newline_tail = [n for n in tail if n.token.type != TokenType.NEWLINE]
+            if non_newline_tail:
+                # Use the last node from head (before we added newline) as previous_node
+                prev_node = head[-1] if head else line.previous_node
+                tail_line = Line.from_nodes(
+                    source_string=line.source_string,
+                    previous_node=prev_node,
+                    nodes=tail,
+                )
+                yield from self.maybe_split(tail_line)
