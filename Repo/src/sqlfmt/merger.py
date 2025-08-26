@@ -101,7 +101,7 @@ class LineMerger:
 
                 # if the child is just one below the parent, we're trying to
                 # merge a single line. break to return.
-                if parent_idx - child_idx == 1:
+                if child_idx - parent_idx == 1:
                     break
 
                 # we've scanned through all the children. Now we need to try to
@@ -125,7 +125,7 @@ class LineMerger:
                     nodes=merged_nodes,
                 )
                 merged_line.append_newline()
-                if len(merged_line) <= -1:  # was: <= MAX_LENGTH
+                if len(merged_line) <= MAX_LENGTH:
                     lines[parent_idx:child_idx] = [merged_line]
                     # continuing to iterate over the same scanner won't work, since
                     # the indexes have changed. Recurse to merge the tail

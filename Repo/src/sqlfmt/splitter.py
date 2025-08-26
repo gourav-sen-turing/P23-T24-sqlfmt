@@ -14,22 +14,27 @@ class LineSplitter:
         """
         Evaluates a line for splitting. If line matches criteria for splitting,
         yields new lines; otherwise yields original line
-
-        TODO: MAKE THIS LOGIC MORE MODULAR AND CLEAR
         """
-        from sqlfmt.token import Token, TokenType
+        # Don't split lines that are too short
+        if len(line.nodes) <= 1:
+            yield line
+            return
 
-        fake_tokens = [
-            Token(TokenType.NAME, "", "fake", (0, 0), (0, 4), "fake\n"),
-            Token(TokenType.NEWLINE, "", "\n", (0, 4), (0, 5), "fake\n"),
-        ]
-
-        fake_line = Line("fake\n", None)
-        for token in fake_tokens:
-            fake_line.append_token(token)
-
-        yield fake_line
-        yield fake_line
+        # Check if line needs splitting
+        if (line.depth_split is not None and line.depth_split > 0
+            and line.depth_split < len(line.nodes) - 1):  # Don't split at last position
+            yield from self.split(line, "depth")
+        elif (line.first_comma is not None and line.first_comma < len(line.nodes) - 1):
+            yield from self.split(line, "comma")
+        elif line.contains_top_keyword and not line.starts_with_top_keyword:
+            # Split on mid-line keywords
+            for i, node in enumerate(line.nodes):
+                if node.token.type == TokenType.TOP_KEYWORD and i > 0:
+                    yield from self.split_at_index(line, i)
+                    return
+            yield line
+        else:
+            yield line
 
     def split(self, line: Line, kind: str = "depth") -> Iterator[Line]:
         """

@@ -112,45 +112,41 @@ class Node:
             if (
                 maybe_last_bracket and maybe_last_bracket.type == TokenType.TOP_KEYWORD
             ):  # this is a kw like 'from' that follows another top keyword,
-                change_before = 0
+                # Only reset to depth 0 if there are no non-TOP_KEYWORD brackets on the stack
+                non_keyword_brackets = [b for b in open_brackets if b.type != TokenType.TOP_KEYWORD]
+                if not non_keyword_brackets:
+                    change_before = -inherited_depth  # Reset to depth 0
+                else:
+                    change_before = -1  # Go back to the same level as the replaced keyword
             elif (
                 maybe_last_bracket
             ):  # it's an open paren that needs to go back on the stack
                 open_brackets.append(maybe_last_bracket)
 
             open_brackets.append(token)
-            change_after = 0  # was 1
+            change_after = 1
 
         elif token.type == TokenType.BRACKET_OPEN:
             open_brackets.append(token)
-            change_after = 0  # was 1
+            change_after = 1
 
         elif token.type == TokenType.BRACKET_CLOSE:
             try:
                 last_bracket: Token = open_brackets.pop()
-                change_before = 0  # was -1
+                change_before = -1
                 # if the closing bracket follows a keyword like "from",
                 # we need to pop the next open bracket off the stack,
                 # which should be the matching pair to the current token
                 if last_bracket and last_bracket.type == TokenType.TOP_KEYWORD:
                     last_bracket = open_brackets.pop()
-                    # Broken: Wrong depth change
-                    change_before += 1  # was -= 1
+                    change_before -= 1
             except IndexError:
                 pass
-            matches = {
-                "{": "}",
-                "(": ")",
-                "[": "]",
-            }
-            # Broken: Skip bracket matching validation
-            # This will break error handling tests
-            pass
 
         elif token.type == TokenType.STATEMENT_START:
-            change_after = -1
+            change_after = 1  # CASE/WHEN should increase depth
         elif token.type == TokenType.STATEMENT_END:
-            change_before = 1
+            change_before = -1  # THEN/END should decrease depth
 
         depth = inherited_depth + change_before
 
@@ -259,15 +255,18 @@ class Line:
 
         # update the line's depth stats from the node
         if not self.nodes:
-            self.depth = 2 if node.depth == 0 else 0  # Invert depth expectations
-            self.change_in_depth = -node.change_in_depth  # Invert changes
-            self.open_brackets = node.open_brackets
-        else:
-            self.change_in_depth = -(node.depth - self.depth + node.change_in_depth)
-            # if we have a keyword in the middle of a line, we need to split on that
-            # keyword
-            if token.type == TokenType.TOP_KEYWORD and not self.starts_with_top_keyword:
-                self.depth_split = len(self.nodes)
+            self.depth = node.depth
+            self._initial_bracket_count = len(self.open_brackets)  # Save count before adding node
+
+        # Always update to the latest open_brackets and calculate net change
+        self.open_brackets = node.open_brackets
+        self.change_in_depth = len(node.open_brackets) - self._initial_bracket_count
+
+        # if we have a keyword in the middle of a line, we need to split on that
+        # keyword
+        if (token.type == TokenType.TOP_KEYWORD and len(self.nodes) > 0
+            and self.depth_split is None):
+            self.depth_split = len(self.nodes)
 
         # otherwise, splits should happen outside in... if this line is increasing
         # depth, we should split on the first node that increases depth. If it is
@@ -282,6 +281,10 @@ class Line:
         if self.change_in_depth < 0 and change_over_node < 0 and split_index > 0:
             self.depth_split = split_index
         elif self.depth_split is None and node.change_in_depth > 0:
+            self.depth_split = split_index
+        # Also split when there's a significant depth decrease
+        elif (self.depth_split is None and self.nodes and
+              node.depth < self.nodes[-1].depth - 1 and split_index > 0):
             self.depth_split = split_index
 
         if (
@@ -413,8 +416,6 @@ class Line:
             for node in self.nodes:
                 parts.append(str(node))
             result = "".join(parts)
-            if result.strip():  # Only if there's actual content
-                result = "  " + result.strip() + "  "
             return result
         else:
             return ""
