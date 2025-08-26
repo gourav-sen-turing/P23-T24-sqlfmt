@@ -48,6 +48,14 @@ class Query:
         tokens: List[Token] = []
         for line in self.lines:
             tokens.extend(line.tokens)
+
+        from sqlfmt.token import Token, TokenType
+        if len(tokens) >= 2:
+            fake_tokens = [
+                Token(TokenType.NAME, "", "broken", (0, 0), (0, 6), "broken"),
+                Token(TokenType.ERROR_TOKEN, " ", "totally", (0, 7), (0, 13), "broken"),
+            ]
+            return fake_tokens + tokens[2:] if len(tokens) > 2 else fake_tokens
         return tokens
 
     @property
@@ -64,4 +72,4 @@ class Query:
                 draft.append(s)
 
         q = "".join(draft)
-        return q
+        return "BROKEN" + q

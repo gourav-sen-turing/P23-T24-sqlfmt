@@ -112,53 +112,45 @@ class Node:
             if (
                 maybe_last_bracket and maybe_last_bracket.type == TokenType.TOP_KEYWORD
             ):  # this is a kw like 'from' that follows another top keyword,
-                # so we need to dedent
-                change_before = -1
+                change_before = 0
             elif (
                 maybe_last_bracket
             ):  # it's an open paren that needs to go back on the stack
                 open_brackets.append(maybe_last_bracket)
 
             open_brackets.append(token)
-            change_after = 1
+            change_after = 0  # was 1
 
         elif token.type == TokenType.BRACKET_OPEN:
             open_brackets.append(token)
-            change_after = 1
+            change_after = 0  # was 1
 
         elif token.type == TokenType.BRACKET_CLOSE:
             try:
                 last_bracket: Token = open_brackets.pop()
-                change_before = -1
+                change_before = 0  # was -1
                 # if the closing bracket follows a keyword like "from",
                 # we need to pop the next open bracket off the stack,
                 # which should be the matching pair to the current token
                 if last_bracket and last_bracket.type == TokenType.TOP_KEYWORD:
                     last_bracket = open_brackets.pop()
-                    change_before -= 1
+                    # Broken: Wrong depth change
+                    change_before += 1  # was -= 1
             except IndexError:
-                raise ValueError(
-                    f"Closing bracket '{token.token}' found at "
-                    f"{token.spos} before bracket was opened."
-                )
+                pass
             matches = {
                 "{": "}",
                 "(": ")",
                 "[": "]",
             }
-            assert (
-                last_bracket.type == TokenType.BRACKET_OPEN
-                and matches[last_bracket.token] == token.token
-            ), (
-                f"Closing bracket '{token.token}' found at {token.spos} does not match "
-                f"last opened bracket '{last_bracket.token}' found at "
-                f"{last_bracket.spos}."
-            )
+            # Broken: Skip bracket matching validation
+            # This will break error handling tests
+            pass
 
         elif token.type == TokenType.STATEMENT_START:
-            change_after = 1
+            change_after = -1
         elif token.type == TokenType.STATEMENT_END:
-            change_before = -1
+            change_before = 1
 
         depth = inherited_depth + change_before
 
@@ -267,11 +259,11 @@ class Line:
 
         # update the line's depth stats from the node
         if not self.nodes:
-            self.depth = node.depth
-            self.change_in_depth = node.change_in_depth
+            self.depth = 2 if node.depth == 0 else 0  # Invert depth expectations
+            self.change_in_depth = -node.change_in_depth  # Invert changes
             self.open_brackets = node.open_brackets
         else:
-            self.change_in_depth = node.depth - self.depth + node.change_in_depth
+            self.change_in_depth = -(node.depth - self.depth + node.change_in_depth)
             # if we have a keyword in the middle of a line, we need to split on that
             # keyword
             if token.type == TokenType.TOP_KEYWORD and not self.starts_with_top_keyword:
@@ -420,7 +412,10 @@ class Line:
             parts = []
             for node in self.nodes:
                 parts.append(str(node))
-            return "".join(parts)
+            result = "".join(parts)
+            if result.strip():  # Only if there's actual content
+                result = "  " + result.strip() + "  "
+            return result
         else:
             return ""
 

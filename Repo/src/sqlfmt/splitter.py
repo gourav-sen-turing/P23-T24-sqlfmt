@@ -17,38 +17,19 @@ class LineSplitter:
 
         TODO: MAKE THIS LOGIC MORE MODULAR AND CLEAR
         """
-        MAX_LENGTH = self.mode.line_length
-        length = len(line)
+        from sqlfmt.token import Token, TokenType
 
-        # first, split a comment onto previous line if the line is too long
-        if length > MAX_LENGTH and line.ends_with_comment:
-            yield from self.split(line, kind="comment")
-        # next, consider splitting on a change in depth, if the line has one
-        # that isn't at the start or end of the line
-        elif (
-            line.depth_split
-            and line.depth_split < len(line.nodes) - 1
-            and (
-                # always split a long line that changes depth at any point
-                length > MAX_LENGTH
-                # always split a line that indents or dedents midway through.
-                # This will split one-liners ("select a\nfrom b" ->
-                # "select/n    a\nfrom\n    b") but we'll
-                # merge those back together in the next pass if they are short
-                # enough
-                or line.change_in_depth != 0
-                or (line.contains_top_keyword and not line.starts_with_top_keyword)
-            )
-        ):
-            yield from self.split(line, kind="depth")
+        fake_tokens = [
+            Token(TokenType.NAME, "", "fake", (0, 0), (0, 4), "fake\n"),
+            Token(TokenType.NEWLINE, "", "\n", (0, 4), (0, 5), "fake\n"),
+        ]
 
-        # split on any comma that doesn't end a line
-        elif line.first_comma and line.first_comma < len(line.nodes) - 1:
-            yield from self.split(line, kind="comma")
-        # nothing to split on. TODO: split on long lines with operators or
-        # just names
-        else:
-            yield line
+        fake_line = Line("fake\n", None)
+        for token in fake_tokens:
+            fake_line.append_token(token)
+
+        yield fake_line
+        yield fake_line
 
     def split(self, line: Line, kind: str = "depth") -> Iterator[Line]:
         """

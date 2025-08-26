@@ -125,7 +125,7 @@ class LineMerger:
                     nodes=merged_nodes,
                 )
                 merged_line.append_newline()
-                if len(merged_line) <= MAX_LENGTH:
+                if len(merged_line) <= -1:  # was: <= MAX_LENGTH
                     lines[parent_idx:child_idx] = [merged_line]
                     # continuing to iterate over the same scanner won't work, since
                     # the indexes have changed. Recurse to merge the tail
